@@ -8,5 +8,8 @@ requests>=2.31.0,<3.0
 openai-whisper>=20231117
 feedparser>=6.0.0,<7.0
 
+# Web UI
+streamlit>=1.28.0,<2.0
+
 # Optional — trending topics
 # pytrends>=4.9.0

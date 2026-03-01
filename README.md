@@ -39,13 +39,20 @@
 pip install -r requirements.txt
 ```
 
-**2. Run the pipeline (setup wizard launches on first run)**
+**2. Web UI (optional)**
+```bash
+pip install -r requirements.txt  # install all deps including anthropic, streamlit, etc.
+python -m streamlit run app.py
+```
+Opens at http://localhost:8501 — create drafts, discover topics, produce videos, and upload from the browser.
+
+**3. Run the pipeline (setup wizard launches on first run)**
 ```bash
 cd youtube-shorts-pipeline
 python -m pipeline run --news "your topic here" --dry-run
 ```
 
-**3. Set up YouTube OAuth (when ready to upload)**
+**4. Set up YouTube OAuth (when ready to upload)**
 ```bash
 python scripts/setup_youtube_oauth.py
 ```
