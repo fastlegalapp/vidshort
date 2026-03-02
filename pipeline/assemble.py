@@ -29,6 +29,10 @@ def assemble_video(
 ) -> Path:
     """Assemble final video from frames, voiceover, captions, and music."""
     log("Assembling video...")
+    if not frames:
+        raise ValueError("No frames to assemble")
+    if not voiceover or not Path(voiceover).exists():
+        raise ValueError("Voiceover file not found")
     duration = get_audio_duration(voiceover)
     per_frame = duration / len(frames)
     effects = ["zoom_in", "pan_right", "zoom_out"]
@@ -56,12 +60,19 @@ def assemble_video(
     # Build the final ffmpeg command with optional captions + music
     out_path = MEDIA_DIR / f"pipeline_{job_id}_{lang}.mp4"
 
-    # Determine video filter (captions via ASS)
+    # Determine video filter (captions via ASS) — only if ffmpeg has libass
     vf_parts = []
     if ass_path and Path(ass_path).exists():
-        # Escape special chars in path for ffmpeg filter
-        escaped_ass = str(ass_path).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
-        vf_parts.append(f"ass={escaped_ass}")
+        try:
+            from .captions import _has_ass_filter
+            if _has_ass_filter():
+                # Escape special chars in path for ffmpeg filter
+                escaped_ass = str(ass_path).replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'")
+                vf_parts.append(f"ass={escaped_ass}")
+            else:
+                log("ffmpeg has no libass — skipping burned-in captions (SRT still saved for upload)")
+        except Exception:
+            pass
     vf = ",".join(vf_parts) if vf_parts else None
 
     if music_path and Path(music_path).exists():

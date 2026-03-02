@@ -49,7 +49,7 @@ Base model on CPU: ~5-7 min per 8 min of audio. Normal. Use `--model small` for 
 ## Captions / ASS Subtitles
 
 **No burned-in captions in output video**
-Check if ffmpeg has libass: `ffmpeg -filters 2>&1 | grep ass`. If missing, the pipeline generates SRT but can't burn in ASS. Reinstall ffmpeg with libass support.
+The standard `brew install ffmpeg` does not include libass. The pipeline will produce video without burned-in captions (SRT is still saved for YouTube upload). For word-by-word captions in the video, install ffmpeg with libass: `brew install ffmpeg-full`.
 
 **Whisper word timestamps empty**
 Whisper `word_timestamps=True` requires the Python API (not CLI). Ensure `openai-whisper` is installed: `pip install openai-whisper`.

@@ -23,11 +23,13 @@ class TopicEngine:
         from .reddit import RedditSource
         from .rss import RSSSource
         from .google_trends import GoogleTrendsSource
+        from .google_trends_rss import GoogleTrendsRSSSource
 
         source_map = {
             "reddit": RedditSource,
             "rss": RSSSource,
             "google_trends": GoogleTrendsSource,
+            "google_trends_rss": GoogleTrendsRSSSource,
         }
 
         # Optional sources
@@ -45,41 +47,52 @@ class TopicEngine:
 
         for name, cls in source_map.items():
             src_cfg = source_config.get(name, {})
-            if src_cfg.get("enabled", name in ("reddit", "rss", "google_trends")):
+            if src_cfg.get("enabled", name in ("reddit", "rss", "google_trends", "google_trends_rss")):
                 try:
                     self._sources.append(cls(src_cfg))
                 except Exception as e:
                     log(f"Failed to init source {name}: {e}")
 
     def discover(self, limit: int = 15) -> list[TopicCandidate]:
-        """Fetch from all sources in parallel, deduplicate, rank."""
+        """Fetch from all sources in parallel, deduplicate, rank by trending score."""
         all_topics = []
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
             futures = {
-                pool.submit(src.fetch_topics, limit): src
+                pool.submit(src.fetch_topics, max(limit, 10)): src
                 for src in self._sources if src.is_available
             }
             for future in concurrent.futures.as_completed(futures):
                 src = futures[future]
                 try:
-                    topics = future.result(timeout=15)
+                    topics = future.result(timeout=20)
                     all_topics.extend(topics)
                     log(f"{src.name}: found {len(topics)} topics")
                 except Exception as e:
                     log(f"{src.name}: failed — {e}")
 
-        # Deduplicate by fuzzy title matching
+        # Deduplicate by normalized title (lowercase, truncated)
+        def _norm(s: str) -> str:
+            return " ".join(s.lower().strip().split())[:60]
+
         seen = set()
         unique = []
         for t in all_topics:
-            key = t.title.lower().strip()[:50]
-            if key not in seen:
+            key = _norm(t.title)
+            if key and key not in seen:
                 seen.add(key)
                 unique.append(t)
 
-        # Sort by trending score (highest first)
-        unique.sort(key=lambda t: t.trending_score, reverse=True)
+        # Boost trending sources (Google Trends RSS = real-time trends)
+        def _rank(t: TopicCandidate) -> tuple:
+            score = t.trending_score
+            if "google_trends" in t.source:
+                score += 0.15  # prioritize explicit trending data
+            if "rising" in t.source:
+                score += 0.08  # rising = emerging trends
+            return (score, -len(t.source))
+
+        unique.sort(key=_rank, reverse=True)
         return unique[:limit]
 
     def auto_pick(self, candidates: list[TopicCandidate]) -> str:

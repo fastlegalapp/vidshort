@@ -1,10 +1,10 @@
-"""ElevenLabs TTS + macOS say fallback."""
+"""ElevenLabs / deAPI TTS + macOS say fallback."""
 
 from pathlib import Path
 
 import requests
 
-from .config import VOICE_ID_EN, VOICE_ID_HI, get_elevenlabs_key, run_cmd
+from .config import VOICE_ID_EN, VOICE_ID_HI, get_elevenlabs_key, get_deapi_key, run_cmd
 from .log import log
 from .retry import with_retry
 
@@ -45,22 +45,36 @@ def _say_fallback(script: str, out_dir: Path) -> Path:
 
 
 def generate_voiceover(script: str, out_dir: Path, lang: str = "en") -> Path:
-    """Generate voiceover via ElevenLabs, with macOS 'say' fallback."""
-    voice_id = VOICE_ID_HI if lang == "hi" else VOICE_ID_EN
-    api_key = get_elevenlabs_key()
-
-    if not api_key:
-        log("No ElevenLabs key — using macOS 'say' fallback")
-        return _say_fallback(script, out_dir)
-
-    log(f"Generating {lang} voiceover via ElevenLabs...")
+    """Generate voiceover via deAPI (if key set), ElevenLabs, or macOS 'say' fallback."""
     out_path = out_dir / f"voiceover_{lang}.mp3"
+    deapi_key = get_deapi_key()
+    elevenlabs_key = get_elevenlabs_key()
 
-    try:
-        audio_bytes = _call_elevenlabs(script, voice_id, api_key)
-        out_path.write_bytes(audio_bytes)
-        log(f"Voiceover saved: {out_path.name}")
-        return out_path
-    except Exception as e:
-        log(f"ElevenLabs failed: {e} — using 'say' fallback")
-        return _say_fallback(script, out_dir)
+    if deapi_key:
+        log(f"Generating {lang} voiceover via deAPI...")
+        try:
+            from .deapi_client import txt2audio
+            txt2audio(deapi_key, script, out_path, lang=lang)
+            log(f"Voiceover saved: {out_path.name}")
+            return out_path
+        except Exception as e:
+            log(f"deAPI TTS failed: {e} — trying ElevenLabs fallback")
+            if elevenlabs_key:
+                pass  # fall through to ElevenLabs
+            else:
+                return _say_fallback(script, out_dir)
+
+    if elevenlabs_key:
+        voice_id = VOICE_ID_HI if lang == "hi" else VOICE_ID_EN
+        log(f"Generating {lang} voiceover via ElevenLabs...")
+        try:
+            audio_bytes = _call_elevenlabs(script, voice_id, elevenlabs_key)
+            out_path.write_bytes(audio_bytes)
+            log(f"Voiceover saved: {out_path.name}")
+            return out_path
+        except Exception as e:
+            log(f"ElevenLabs failed: {e} — using 'say' fallback")
+            return _say_fallback(script, out_dir)
+
+    log("No deAPI or ElevenLabs key — using macOS 'say' fallback")
+    return _say_fallback(script, out_dir)

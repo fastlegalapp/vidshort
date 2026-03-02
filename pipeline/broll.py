@@ -1,4 +1,4 @@
-"""Gemini Imagen b-roll generation + Ken Burns animation."""
+"""Gemini Imagen / deAPI b-roll generation + Ken Burns animation."""
 
 import base64
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import requests
 from PIL import Image
 
-from .config import VIDEO_WIDTH, VIDEO_HEIGHT, get_gemini_key, run_cmd
+from .config import VIDEO_WIDTH, VIDEO_HEIGHT, get_gemini_key, get_deapi_key, run_cmd
 from .log import log
 from .retry import with_retry
 
@@ -51,17 +51,31 @@ def _fallback_frame(i: int, out_dir: Path) -> Path:
     return path
 
 
+def _generate_image_deapi(prompt: str, output_path: Path, api_key: str):
+    """Generate image via deAPI.ai."""
+    from .deapi_client import txt2img
+    txt2img(api_key, prompt, output_path)
+
+
 def generate_broll(prompts: list, out_dir: Path) -> list[Path]:
-    """Generate 3 b-roll frames via Gemini Imagen, with fallback."""
-    api_key = get_gemini_key()
+    """Generate 3 b-roll frames via deAPI (if key set) or Gemini Imagen, with fallback."""
+    deapi_key = get_deapi_key()
+    gemini_key = get_gemini_key()
+    use_deapi = bool(deapi_key)
     frames = []
 
     for i, prompt in enumerate(prompts[:3]):
         out_path = out_dir / f"broll_{i}.png"
-        log(f"Generating b-roll frame {i+1}/3 via Gemini Imagen...")
+        provider = "deAPI" if use_deapi else "Gemini Imagen"
+        log(f"Generating b-roll frame {i+1}/3 via {provider}...")
 
         try:
-            _generate_image_gemini(prompt, out_path, api_key)
+            if use_deapi:
+                _generate_image_deapi(prompt, out_path, deapi_key)
+            elif gemini_key:
+                _generate_image_gemini(prompt, out_path, gemini_key)
+            else:
+                raise RuntimeError("No DEAPI_API_KEY or GEMINI_API_KEY set")
 
             # Resize/crop to 9:16 portrait
             img = Image.open(out_path).convert("RGB")

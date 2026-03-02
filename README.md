@@ -25,7 +25,7 @@
 | Stage | What happens |
 |-------|-------------|
 | **Draft** | DuckDuckGo research -> Claude script -> b-roll prompts, YouTube metadata, thumbnail prompt |
-| **Produce** | Gemini Imagen b-roll (Ken Burns) -> ElevenLabs voiceover -> Whisper captions (ASS + SRT) -> music selection + ducking -> ffmpeg assembly with burned-in captions + background music |
+| **Produce** | Gemini Imagen b-roll (Ken Burns) -> ElevenLabs voiceover -> Whisper captions (ASS + SRT) -> music selection + ducking -> ffmpeg assembly with burned-in captions + background music. **~4–8 min** per video. |
 | **Upload** | YouTube upload with metadata + SRT captions + AI thumbnail |
 
 **Anti-hallucination gate:** Claude only uses names/facts from live DuckDuckGo research.
@@ -104,9 +104,9 @@ python -m pipeline topics --limit 20
 
 | Source | Method | Auth |
 |--------|--------|------|
-| Reddit | `.json` API (hot/trending) | None |
-| RSS | `feedparser` (any feed URL) | None |
-| Google Trends | `pytrends` library | None |
+| Reddit | `.json` API (hot/rising) — 10+ subreddits | None |
+| RSS | BBC, Reuters, TechCrunch, Hacker News, etc. | None |
+| Google Trends | `pytrends` library — `pip install pytrends` | None |
 | Twitter/X | Public trends API | Optional |
 | TikTok | Apify actor | Optional |
 
@@ -114,8 +114,8 @@ Configure in `~/.youtube-shorts-pipeline/config.json`:
 ```json
 {
   "topic_sources": {
-    "reddit": {"enabled": true, "subreddits": ["technology", "worldnews"]},
-    "rss": {"enabled": true, "feeds": ["https://hnrss.org/frontpage"]},
+    "reddit": {"enabled": true, "subreddits": ["technology", "worldnews", "news", "science"], "sort": "hot"},
+    "rss": {"enabled": true, "feeds": ["https://hnrss.org/frontpage", "https://feeds.bbci.co.uk/news/world/rss.xml"]},
     "google_trends": {"enabled": true, "geo": "IN"}
   }
 }
@@ -129,13 +129,15 @@ Keys in `~/.youtube-shorts-pipeline/config.json` (0600 permissions):
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `ANTHROPIC_API_KEY` | Yes | Claude API key |
-| `GEMINI_API_KEY` | Yes | Gemini Imagen API key |
-| `ELEVENLABS_API_KEY` | Optional | ElevenLabs TTS (fallback: macOS `say`) |
+| `ANTHROPIC_API_KEY` | Script | Claude API key (or use `GROQ_API_KEY`) |
+| `GEMINI_API_KEY` | Images | Gemini Imagen API key (or use `DEAPI_API_KEY`) |
+| `ELEVENLABS_API_KEY` | Optional | ElevenLabs TTS (or use `DEAPI_API_KEY`) |
+| `DEAPI_API_KEY` | Alternative | [deAPI.ai](https://deapi.ai) — images + voice (one key) |
+| `GROQ_API_KEY` | Alternative | [Groq](https://console.groq.com) — free script generation (Llama 3) |
 | `VOICE_ID_EN` | Optional | ElevenLabs voice ID for English |
 | `VOICE_ID_HI` | Optional | ElevenLabs voice ID for Hindi |
 
-Environment variables take priority over the config file.
+**Minimal config:** `DEAPI_API_KEY` + `GROQ_API_KEY` (replaces Anthropic, Gemini, ElevenLabs). Environment variables take priority over the config file.
 
 ---
 

@@ -5,7 +5,7 @@ import sys
 import time
 from pathlib import Path
 
-from .config import CONFIG_FILE, DRAFTS_DIR, MEDIA_DIR, run_setup
+from .config import CONFIG_FILE, DRAFTS_DIR, MEDIA_DIR, check_ffmpeg, run_setup
 from .log import log, set_verbose
 
 
@@ -16,9 +16,10 @@ def cmd_draft(args):
 
     DRAFTS_DIR.mkdir(parents=True, exist_ok=True)
     job_id = str(int(time.time()))
+    lang = getattr(args, "lang", "en")
 
-    print(f"\n  Drafting: {args.news}\n")
-    draft = generate_draft(args.news, getattr(args, "context", ""))
+    print(f"\n  Drafting: {args.news} ({lang.upper()})\n")
+    draft = generate_draft(args.news, getattr(args, "context", ""), lang=lang)
     draft["job_id"] = job_id
 
     out_path = DRAFTS_DIR / f"{job_id}.json"
@@ -28,7 +29,9 @@ def cmd_draft(args):
     state.save(out_path)
 
     print(f"\n  Draft saved: {out_path}")
-    print(f"\n  Script:\n{draft['script']}")
+    script_key = "script_hi" if lang == "hi" else "script"
+    script_text = draft.get(script_key) or draft.get("script", "")
+    print(f"\n  Script:\n{script_text}")
     print(f"\n  Title: {draft.get('youtube_title', '')}")
     print(f"\n  B-roll prompts:")
     for i, p in enumerate(draft.get("broll_prompts", [])):
@@ -47,9 +50,22 @@ def cmd_produce(args):
     import json
     import shutil
 
+    ok, err = check_ffmpeg()
+    if not ok:
+        raise RuntimeError(err)
+
+    if not args.draft:
+        raise ValueError("Draft path is required")
     draft_path = Path(args.draft)
-    draft = json.loads(draft_path.read_text())
-    job_id = draft["job_id"]
+    if not draft_path.exists():
+        raise ValueError(f"Draft file not found: {draft_path}")
+    try:
+        draft = json.loads(draft_path.read_text())
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Invalid draft JSON: {e}")
+    job_id = draft.get("job_id")
+    if not job_id:
+        raise ValueError("Draft missing job_id")
     lang = args.lang
     state = PipelineState(draft)
 
@@ -58,31 +74,51 @@ def cmd_produce(args):
     work_dir.mkdir(exist_ok=True)
 
     force = getattr(args, "force", False)
-    script = getattr(args, "script", None) or (
-        draft.get("script_hi") if lang == "hi" else draft.get("script")
-    )
+    script = getattr(args, "script", None)
+    if not script:
+        script = draft.get("script_hi") or draft.get("scriptHi") if lang == "hi" else draft.get("script")
+        if (not script or not str(script).strip()) and lang == "hi":
+            script = draft.get("script")  # fallback: use English script for Hindi
+    script = str(script).strip() if script else ""
+    if not script:
+        raise ValueError(
+            f"No script found for lang={lang}. "
+            "Ensure the draft has 'script' (or 'script_hi' for Hindi). Re-run draft if needed."
+        )
 
     print(f"\n  Producing {lang.upper()} video for job {job_id}")
 
     # B-roll
     if force or not state.is_done("broll"):
-        frames = generate_broll(draft.get("broll_prompts", ["Cinematic landscape"] * 3), work_dir)
+        prompts = draft.get("broll_prompts") or ["Cinematic landscape"] * 3
+        if not isinstance(prompts, list) or len(prompts) < 1:
+            prompts = ["Cinematic landscape"] * 3
+        frames = generate_broll(prompts[:3], work_dir)
+        if not frames:
+            raise ValueError("B-roll generation produced no frames")
         state.complete_stage("broll", {"frames": [str(f) for f in frames]})
     else:
         log("Skipping b-roll (already done)")
-        frames = [Path(f) for f in state.get_artifact("broll", "frames", [])]
+        frames = [Path(f) for f in (state.get_artifact("broll", "frames") or []) if f]
+        if not frames:
+            raise ValueError("No b-roll frames in state; use --force to regenerate")
 
     # Voiceover
     if force or not state.is_done("voiceover"):
         vo_path = generate_voiceover(script, work_dir, lang)
+        if not vo_path or not Path(vo_path).exists():
+            raise ValueError("Voiceover generation failed — no output file")
         state.complete_stage("voiceover", {"path": str(vo_path)})
     else:
         log("Skipping voiceover (already done)")
-        vo_path = Path(state.get_artifact("voiceover", "path"))
+        vo = state.get_artifact("voiceover", "path")
+        if not vo:
+            raise ValueError("Voiceover artifact path is missing; use --force to regenerate")
+        vo_path = Path(vo)
 
-    # Whisper + Captions
+    # Whisper + Captions (pass script for Hindi to bias Devanagari, avoid Urdu)
     if force or not state.is_done("captions"):
-        captions_result = generate_captions(vo_path, work_dir, lang)
+        captions_result = generate_captions(vo_path, work_dir, lang, script_hint=script if lang == "hi" else None)
         state.complete_stage("captions", {
             "srt_path": str(captions_result.get("srt_path", "")),
             "ass_path": str(captions_result.get("ass_path", "")),
@@ -90,8 +126,8 @@ def cmd_produce(args):
     else:
         log("Skipping captions (already done)")
         captions_result = {
-            "srt_path": state.get_artifact("captions", "srt_path", ""),
-            "ass_path": state.get_artifact("captions", "ass_path", ""),
+            "srt_path": state.get_artifact("captions", "srt_path") or "",
+            "ass_path": state.get_artifact("captions", "ass_path") or "",
         }
 
     # Music
@@ -104,8 +140,8 @@ def cmd_produce(args):
     else:
         log("Skipping music (already done)")
         music_result = {
-            "track_path": state.get_artifact("music", "track_path", ""),
-            "duck_filter": state.get_artifact("music", "duck_filter", ""),
+            "track_path": state.get_artifact("music", "track_path") or "",
+            "duck_filter": state.get_artifact("music", "duck_filter") or "",
         }
 
     # Assemble
@@ -123,7 +159,10 @@ def cmd_produce(args):
         state.complete_stage("assemble", {"video_path": str(video_path)})
     else:
         log("Skipping assembly (already done)")
-        video_path = Path(state.get_artifact("assemble", "video_path"))
+        vp = state.get_artifact("assemble", "video_path")
+        if not vp:
+            raise ValueError("Assemble artifact path is missing; use --force to regenerate")
+        video_path = Path(vp)
 
     # Save SRT to media dir
     srt_path = captions_result.get("srt_path")
@@ -145,13 +184,16 @@ def cmd_upload(args):
     from .state import PipelineState
     import json
 
+    if not args.draft:
+        raise ValueError("Draft path is required")
     draft_path = Path(args.draft)
     draft = json.loads(draft_path.read_text())
     lang = args.lang
     state = PipelineState(draft)
     force = getattr(args, "force", False)
 
-    video_path = Path(draft.get(f"video_{lang}", ""))
+    video_path_val = draft.get(f"video_{lang}") or ""
+    video_path = Path(video_path_val)
     srt_path_str = draft.get(f"srt_{lang}")
     srt_path = Path(srt_path_str) if srt_path_str else None
 
@@ -243,6 +285,7 @@ def main():
     # draft
     p_draft = sub.add_parser("draft", help="Generate script + metadata")
     p_draft.add_argument("--news", required=False, help="Topic/news headline")
+    p_draft.add_argument("--lang", default="en", choices=["en", "hi"], help="Script language: en or hi")
     p_draft.add_argument("--context", default="", help="Channel context")
     p_draft.add_argument("--discover", action="store_true", help="Use topic engine instead of --news")
     p_draft.add_argument("--auto-pick", action="store_true", help="Let Claude pick the best topic")

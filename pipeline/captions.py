@@ -13,15 +13,18 @@ def _has_ass_filter() -> bool:
             ["ffmpeg", "-filters"],
             capture_output=True, text=True, timeout=5,
         )
-        return "ass" in r.stdout
+        # Match " ass " as a standalone filter name (not allpass, etc.)
+        import re
+        return bool(re.search(r"\bass\b", r.stdout))
     except Exception:
         return False
 
 
-def _whisper_word_timestamps(audio_path: Path, lang: str = "en") -> list[dict]:
+def _whisper_word_timestamps(audio_path: Path, lang: str = "en", script_hint: str = None) -> list[dict]:
     """Get word-level timestamps from Whisper.
 
     Returns list of {"word": str, "start": float, "end": float}.
+    For Hindi, uses initial_prompt to bias Devanagari script (avoids Urdu/Arabic output).
     """
     try:
         import whisper
@@ -31,10 +34,21 @@ def _whisper_word_timestamps(audio_path: Path, lang: str = "en") -> list[dict]:
 
     log("Running Whisper for word-level timestamps...")
     model = whisper.load_model("base")
+
+    # Bias Whisper toward Devanagari for Hindi (it often outputs Urdu/Arabic otherwise)
+    initial_prompt = None
+    if lang == "hi":
+        initial_prompt = (
+            script_hint[:200].strip() if script_hint and script_hint.strip()
+            else "यह हिंदी में है। देवनागरी लिपि में लिखें।"
+        )
+
     result = model.transcribe(
         str(audio_path),
         language=lang[:2],
         word_timestamps=True,
+        initial_prompt=initial_prompt,
+        carry_initial_prompt=bool(initial_prompt),
     )
 
     words = []
@@ -154,12 +168,13 @@ def _srt_time(seconds: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
-def generate_captions(audio_path: Path, work_dir: Path, lang: str = "en") -> dict:
+def generate_captions(audio_path: Path, work_dir: Path, lang: str = "en", script_hint: str = None) -> dict:
     """Generate captions: ASS (for burn-in) + SRT (for YouTube upload).
 
+    script_hint: For Hindi, pass the script text to bias Whisper toward Devanagari (avoids Urdu).
     Returns dict with keys: srt_path, ass_path, words (for music ducking).
     """
-    words = _whisper_word_timestamps(audio_path, lang)
+    words = _whisper_word_timestamps(audio_path, lang, script_hint=script_hint)
 
     result = {"words": words}
 
@@ -168,13 +183,17 @@ def generate_captions(audio_path: Path, work_dir: Path, lang: str = "en") -> dic
         # Fallback: run whisper CLI for SRT only
         try:
             from .config import run_cmd
-            run_cmd([
+            cmd = [
                 "whisper", str(audio_path),
                 "--model", "base",
                 "--language", lang[:2],
                 "--output_format", "srt",
                 "--output_dir", str(work_dir),
-            ], capture=True)
+            ]
+            if lang == "hi":
+                hint = (script_hint or "यह हिंदी में है। देवनागरी लिपि में लिखें।")[:200]
+                cmd.extend(["--initial_prompt", hint])
+            run_cmd(cmd, capture=True)
             candidates = list(work_dir.glob("*.srt"))
             if candidates:
                 srt = candidates[0]

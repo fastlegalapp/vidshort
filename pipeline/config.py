@@ -52,6 +52,19 @@ def write_secret_file(path: Path, content: str):
         f.write(content)
 
 
+def check_ffmpeg() -> tuple[bool, str]:
+    """Check if ffmpeg is installed. Returns (ok, error_message)."""
+    import shutil
+    if shutil.which("ffmpeg"):
+        return True, ""
+    return False, (
+        "ffmpeg is required but not found. Install it:\n"
+        "  macOS:   brew install ffmpeg\n"
+        "  Ubuntu:  sudo apt install ffmpeg\n"
+        "  Windows: choco install ffmpeg  (or download from ffmpeg.org)"
+    )
+
+
 def run_cmd(cmd, check=True, capture=False, **kwargs):
     if capture:
         r = subprocess.run(cmd, capture_output=True, text=True, **kwargs)
@@ -87,6 +100,14 @@ def _get_key(name: str) -> str:
 
 def get_anthropic_key() -> str:
     return _get_key("ANTHROPIC_API_KEY")
+
+
+def get_deapi_key() -> str:
+    return _get_key("DEAPI_API_KEY")
+
+
+def get_groq_key() -> str:
+    return _get_key("GROQ_API_KEY")
 
 
 # ─────────────────────────────────────────────────────
